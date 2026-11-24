@@ -71,4 +71,5 @@ write.csv(water_temp,"data/derived/NOAAwaterTemp", row.names = F)
 
 
 
+water_temp
 
