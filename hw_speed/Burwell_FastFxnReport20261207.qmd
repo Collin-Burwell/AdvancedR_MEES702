@@ -8,6 +8,30 @@ format: pdf
 Assigned function to optimize: ccf_boot()
 
 
+1: Load, inspect, and test baseline function. Create a heavy dataset to use to test improvements. 
+
+```{r}
+library(funtimes)
+?ccf_boot()
+
+
+#Create test dataset and make sure it takes an appreciable amount of time to process with baseline function. 
+
+set.seed(702)
+
+x <- rnorm(1000)
+y <- rnorm(1000)
+
+#Assess baseline function processing time, look for bottlenecks
+profvis::profvis(ccf_boot(x, y)) 
+
+
+#Looks like ccf-->ts.intersect-->cbind take up most of the time
+
+```
+
+
+
 
 #General Requirements----
 

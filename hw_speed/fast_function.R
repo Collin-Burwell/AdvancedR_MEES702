@@ -11,6 +11,9 @@
 
 
 
+
+
+
 #General Requirements----
 
 #Incremental Git History:  at least 4 meaningful commits documenting your workflow (e.g., baseline setup, profiling/diagnosis, optimization/parallelization, testing/final report)
@@ -53,3 +56,6 @@
 #20% — Benchmarking Speed & Memory (bench::mark()): Compare the original CRAN function, an intermediate single-core optimized version (e.g., pre-allocation/vectorization), and your final version (e.g., further vectorization or parallelization via parallel, foreach/doParallel/doRNG, or future/furrr) on a heavy example. Report median runtime, itr/sec, and mem_alloc from bench::mark(). Briefly discuss any trade-offs (e.g., when parallel overhead outweighs speedup on small inputs).
 
 #40% — Verified Performance Gains & Code Quality: When the instructor sources your R/fast_function.R and runs your benchmark, your code achieves reproducible speed/memory gains with no new errors or warnings, and features clean, readable code with helpful comments.
+
+
+sessionInfo()
