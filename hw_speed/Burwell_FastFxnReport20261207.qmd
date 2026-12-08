@@ -28,9 +28,670 @@ profvis::profvis(ccf_boot(x, y))
 
 #Looks like ccf-->ts.intersect-->cbind take up most of the time
 
+## 5 Runs: 6200ms, 4270, 4340, 4190, 4260
+
+mean(c(6200, 4270, 4340, 4190, 4260)) # 4652, and 6200 seems like it was unusually slow for this fxn. Mean without 6200: 4265 ms
+median(c(4270, 4340, 4190, 4260)) #4270-4265 with and w/o 6200 datapoint
+
+
+
+```
+
+2. Begin optimization (without paralelization for now)
+
+Strategies:
+
+--Look at structure of function to see if there are repeats, redundancies, or faster ways to code the same thing
+
+--Look at functions called by ccf_boot and optimize. Create new versions that do not repeat tasks already done by ccf_boot
+
+      --Focus on ccf and ts.intersect subfunctions
+
+```{r}
+
+#Asked AI about how to view original function code. Typed "ccf_boot" in console without parentheses and pasted here to modify.
+
+
+
+# Original function:
+
+ccf_boot = function (x, y, lag.max = NULL, plot = c("Pearson", "Spearman", 
+    "none"), level = 0.95, B = 1000, smooth = FALSE, cl = 1L, 
+    ...) 
+{
+    namex <- deparse(substitute(x))[1L]
+    namey <- deparse(substitute(y))[1L]
+    if (is.matrix(x) || is.matrix(y)) {
+        stop("x and y should be univariate time series only.") 
+    }
+    if (any(is.na(x)) || any(is.na(y))) {
+        stop("data should not contain missing values.") ##Already tests input for NA values but will still verify with final tests
+    }
+    nx <- length(x)
+    ny <- length(y)
+    B <- as.integer(B)
+    if (B <= 0) { ##Wondered if maybe !B>0 would be slightly faster. Results: tested profvis(x<=0) and profvis(!x>0). Both were 10 ms
+        stop("number of bootstrap resamples B must be positive.")
+    }
+    plt <- match.arg(plot)
+    bootparallel <- FALSE
+    if (is.list(cl)) {
+        bootparallel <- TRUE
+        clStop <- FALSE
+    }
+    else {
+        if (is.null(cl)) {
+            cores <- parallel::detectCores()
+        }
+        else {
+            cores <- cl
+        }
+        if (cores > 1) {
+            bootparallel <- TRUE
+            cl <- parallel::makeCluster(cores)
+            clStop <- TRUE
+        }
+    }
+    xrank <- rank(x)
+    yrank <- rank(y)
+    attributes(xrank) <- attributes(x)
+    attributes(yrank) <- attributes(y)
+    
+    
+    tmp <- ccf(x, y, lag.max = lag.max, plot = FALSE) #ccf takes most time
+    lags <- tmp$lag[, 1, 1]
+    rP <- tmp$acf[, 1, 1]
+    
+    
+    
+    rS <- ccf(xrank, yrank, lag.max = lag.max, plot = FALSE)$acf[, 
+        1, 1]
+    
+    phetax <- ARest(x, ...) 
+    phetay <- ARest(y, ...)
+    
+    if (length(phetax) > 0) {
+        names(phetax) <- paste0(rep("phi_", length(phetax)),  ##Duplicate calls to length(phetx), length(phetay)
+            c(1:length(phetax)))
+        tmp <- stats::filter(x, phetax, sides = 1)
+        Zx <- x[(length(phetax) + 1):nx] - tmp[length(phetax):(nx - 
+            1)]
+    }
+    else {
+        Zx <- x
+    }
+    Zx <- Zx - mean(Zx)
+    if (length(phetay) > 0) {
+        names(phetay) <- paste0(rep("phi_", length(phetay)), 
+            c(1:length(phetay)))
+        tmp <- stats::filter(y, phetay, sides = 1)
+        Zy <- y[(length(phetay) + 1):ny] - tmp[length(phetay):(ny - 
+            1)]
+    }
+    else {
+        Zy <- y
+    }
+    Zy <- Zy - mean(Zy)
+    
+    
+    if (bootparallel) {
+        CCFs <- parallel::parSapply(cl, 1:B, function(b) {
+            xboot <- arima.sim(list(order = c(length(phetax), 
+                0, 0), ar = phetax), n = nx, innov = sample(Zx, 
+                size = nx, replace = TRUE))
+            
+            yboot <- arima.sim(list(order = c(length(phetay), 
+                0, 0), ar = phetay), n = ny, innov = sample(Zy, 
+                size = ny, replace = TRUE))
+            
+            xrankboot <- rank(xboot)
+            yrankboot <- rank(yboot)
+            
+            attributes(xboot) <- attributes(xrankboot) <- attributes(x) ##Could be written as attributes(xboot) <- attributes(x)? Unless all need to be equal
+            attributes(yboot) <- attributes(yrankboot) <- attributes(y)
+            
+            rPboot <- ccf(xboot, yboot, lag.max = lag.max, plot = FALSE)$acf[, 
+                1, 1]
+            rSboot <- ccf(xrankboot, yrankboot, lag.max = lag.max, 
+                plot = FALSE)$acf[, 1, 1]
+            
+            
+            cbind(rPboot, rSboot)
+            
+            
+        }, simplify = "array")##Is this necessary?
+        
+        
+        if (clStop) {
+            parallel::stopCluster(cl)
+        }
+    }
+    
+    
+    else {
+        CCFs <- sapply(1:B, function(b) {
+            xboot <- arima.sim(list(order = c(length(phetax), 
+                0, 0), ar = phetax), n = nx, innov = sample(Zx, 
+                size = nx, replace = TRUE))
+            yboot <- arima.sim(list(order = c(length(phetay), 
+                0, 0), ar = phetay), n = ny, innov = sample(Zy, 
+                size = ny, replace = TRUE))
+            xrankboot <- rank(xboot)
+            yrankboot <- rank(yboot)
+            attributes(xboot) <- attributes(xrankboot) <- attributes(x)##Simplify?
+            attributes(yboot) <- attributes(yrankboot) <- attributes(y)
+            rPboot <- ccf(xboot, yboot, lag.max = lag.max, plot = FALSE)$acf[, 
+                1, 1]
+            rSboot <- ccf(xrankboot, yrankboot, lag.max = lag.max, 
+                plot = FALSE)$acf[, 1, 1]
+            
+            cbind(rPboot, rSboot)
+            
+        }, simplify = "array")##Necessary?
+    }
+    
+    
+    alpha <- 1 - level
+    crP <- apply(CCFs[, 1, ], 1, function(x) qnorm(1 - alpha/2, ##Only do once and assign to object? 
+        sd = sd(x)))
+    
+    if (smooth) {
+        crP <- loess(crP ~ lags, span = 0.25)$fitted
+    }
+    
+    
+    crP <- rbind(-crP, crP) ##This puts negative signs in front of the first items
+    
+    
+    crS <- apply(CCFs[, 2, ], 1, function(x) qnorm(1 - alpha/2, 
+        sd = sd(x)))
+    
+    
+    if (smooth) {
+        crS <- loess(crS ~ lags, span = 0.25)$fitted
+    }
+    
+    crS <- rbind(-crS, crS) 
+    
+    
+    RESULT <- data.frame(Lag = lags, r_P = rP, lower_P = crP[1, 
+        ], upper_P = crP[2, ], r_S = rS, lower_S = crS[1, ], 
+        upper_S = crS[2, ]) ##Optimizable?
+    
+    
+    if (plt == "Pearson") {
+        TMP <- RESULT[, grepl("_P", names(RESULT))]
+    }
+    if (plt == "Spearman") {
+        TMP <- RESULT[, grepl("_S", names(RESULT))]
+    }
+    if (plt == "Pearson" || plt == "Spearman") {
+        matplot(lags, TMP, type = "n", xlab = "Lag", ylab = "CCF", 
+            main = paste0(plt, " correlation of ", namex, "(t + Lag)", 
+                " and ", namey, "(t)\n", "with ", level * 100, 
+                "% bootstrap confidence region"), las = 1)
+        grid(nx = 2, ny = NULL, lty = 1)
+        
+        polygon(x = c(lags, rev(lags)), y = c(TMP[, 2], rev(TMP[, 
+            3])), col = adjustcolor("deepskyblue", alpha.f = 0.8), 
+            border = NA)
+        
+        lines(lags, TMP[, 1], type = "h")
+        isoutside <- (TMP[, 1] < TMP[, 2]) | (TMP[, 3] < TMP[, 
+            1])
+        
+        points(lags, TMP[, 1], pch = c(1, 16)[1 + isoutside])
+        return(invisible(RESULT))
+    }
+    else {
+        return(RESULT)
+    }
+}
+
+##Maybe ccf function can be sped up, not just calls to ccf.
+
+ccf = function (x, y, lag.max = NULL, type = c("correlation", "covariance"), 
+    plot = TRUE, na.action = na.fail, ...) 
+{
+    type <- match.arg(type)
+    if (is.matrix(x) || is.matrix(y)) 
+        stop("univariate time series only") ##This is already in the ccf_boot fxn, so I may be able to omit to speed up final version
+    X <- ts.intersect(as.ts(x), as.ts(y))
+    colnames(X) <- c(deparse(substitute(x))[1L], deparse(substitute(y))[1L]) ##Deparse also redundant if this is used as part of ccf_boot. Will replace with namex and namey
+    acf.out <- acf(X, lag.max = lag.max, plot = FALSE, type = type, 
+        na.action = na.action)
+    lag <- c(rev(acf.out$lag[-1, 2, 1]), acf.out$lag[, 1, 2])
+    y <- c(rev(acf.out$acf[-1, 2, 1]), acf.out$acf[, 1, 2])
+    acf.out$acf <- array(y, dim = c(length(y), 1L, 1L))
+    acf.out$lag <- array(lag, dim = c(length(y), 1L, 1L))
+    acf.out$snames <- paste(acf.out$snames, collapse = " & ")
+    if (plot) {
+        plot(acf.out, ...)
+        return(invisible(acf.out))
+    }
+    else return(acf.out)
+}
+
+#ts.intersect:
+
+ts.intersect = function (..., dframe = FALSE) 
+.cbind.ts(list(...), .makeNamesTs(...), dframe = dframe, union = FALSE) ##Used AI to find out how to inspect .cbind.ts (triple colon)
+
+```
+
+Review .cbind.ts function structure and annotate for optimization ideas
+
+```{r}
+
+##Raw .cbind.ts function (unmodified)
+
+
+
+function (sers, nmsers, dframe = FALSE, union = TRUE, ts.eps = getOption("ts.eps"))#Parent uses dframe = T and union = T so can get rid of other options 
+{
+    nulls <- vapply(sers, is.null, NA)
+    sers <- sers[!nulls]
+    nser <- length(sers)
+    if (nser == 0L) 
+        return(NULL) ##Parent fxn lready filters for nulls/missing values and whether input is a time series
+    if (nser == 1L) 
+        return(if (dframe) as.data.frame(sers[[1L]]) else sers[[1L]])
+    tsser <- vapply(sers, function(x) length(tsp(x)) > 0L, NA)
+    if (!any(tsser)) 
+        stop("no time series supplied")
+    sers <- lapply(sers, as.ts)
+    tsps <- sapply(sers[tsser], tsp)
+    freq <- mean(tsps[3, ])
+    if (max(abs(tsps[3, ] - freq)) > ts.eps) 
+        stop("not all series have the same frequency")
+    eph <- exp((0+2i) * (pi * apply(tsps, 2L, function(tsp) (tsp[1L] * ##Try using a more specific version of apply (vapply), as recommended in reading?
+        tsp[3L])%%1)))
+    if (max(Mod(eph - mean(eph))) > ts.eps) 
+        stop("not all series have the same phase")
+    if (union) {
+        st <- min(tsps[1, ])
+        en <- max(tsps[2, ])
+    }
+    else {
+        st <- max(tsps[1, ])
+        en <- min(tsps[2, ])
+        if (st > en) {
+            warning("non-intersecting series")
+            return(NULL)
+        }
+    }
+    p <- c(st, en, freq)
+    n <- round(freq * (en - st) + 1)
+    if (any(!tsser)) {
+        ln <- vapply(sers[!tsser], NROW, 1)
+        if (any(ln != 1L & ln != n)) 
+            stop("non-time series not of the correct length")
+        for (i in (1L:nser)[!tsser]) {
+            sers[[i]] <- ts(sers[[i]], start = st, end = en, 
+                frequency = freq)
+        }
+        tsps <- sapply(sers, tsp)
+    }
+    nsers <- vapply(sers, NCOL, 1)
+    if (dframe) {
+        x <- setNames(vector("list", nser), nmsers)
+    }
+    else {
+        ns <- sum(nsers)
+        x <- matrix(, n, ns)
+        cs <- c(0, cumsum(nsers))
+        nm <- character(ns)
+        for (i in 1L:nser) if (nsers[i] > 1) {
+            cn <- colnames(sers[[i]]) %||% 1L:nsers[i]
+            nm[(1 + cs[i]):cs[i + 1]] <- paste(nmsers[i], cn, 
+                sep = ".")
+        }
+        else nm[cs[i + 1]] <- nmsers[i]
+        dimnames(x) <- list(NULL, nm)
+    }
+    for (i in 1L:nser) {
+        if (union) {
+            xx <- if (nsers[i] > 1) 
+                rbind(matrix(NA, round(freq * (tsps[1, i] - st)), 
+                  nsers[i]), sers[[i]], matrix(NA, round(freq * 
+                  (en - tsps[2, i])), nsers[i]))
+            else c(rep.int(NA, round(freq * (tsps[1, i] - st))), 
+                sers[[i]], rep.int(NA, round(freq * (en - tsps[2, 
+                  i]))))
+        }
+        else {
+            xx <- window(sers[[i]], st, en) ##Remove b/c/ union will be TRUE
+        }
+        if (dframe) ##Remove b/c df will be false
+            x[[i]] <- structure(xx, tsp = p, class = "ts")
+        else x[, (1 + cs[i]):cs[i + 1]] <- xx 
+        
+       
+    }
+    if (dframe) ##Remove b/c df will be false
+        as.data.frame(x)
+    else ts(x, start = st, frequency = freq)
+}
 ```
 
 
+#Modified version 1----
+
+
+```{r}
+##Summary: added revised .cbind.ts (cbind2) and ccf (Fastccf) as main changes, also created objects to reduce duplicate code (e.g. length(x) as an object rather than calling length(x) each time the value was needed) 
+
+fast_functionv1 = function (x, y, lag.max = NULL, plot = c("Pearson", "Spearman", 
+    "none"), level = 0.95, B = 1000, smooth = FALSE, cl = 1L, 
+    ...) 
+{
+    namex <- deparse(substitute(x))[1L]
+    namey <- deparse(substitute(y))[1L]
+    if (is.matrix(x) || is.matrix(y)) {
+        stop("x and y should be univariate time series only.")
+    }
+    if (any(is.na(x)) || any(is.na(y))) {
+        stop("data should not contain missing values.") 
+    }
+    nx <- length(x)
+    ny <- length(y)
+    B <- as.integer(B)
+    if (B <= 0) {
+        stop("number of bootstrap resamples B must be positive.")
+    }
+    plt <- match.arg(plot)
+    bootparallel <- FALSE
+    if (is.list(cl)) {
+        bootparallel <- TRUE
+        clStop <- FALSE
+    }
+    else {
+        if (is.null(cl)) {
+            cores <- parallel::detectCores()
+        }
+        else {
+            cores <- cl
+        }
+        if (cores > 1) {
+            bootparallel <- TRUE
+            cl <- parallel::makeCluster(cores)
+            clStop <- TRUE
+        }
+    }
+    
+    
+    
+#Modify .cbind.ts to cbind 2
+    
+cbind2 = function (sers, nmsers, ts.eps = getOption("ts.eps")) ##Removed options to change Union, dataframe arguments b/c the parent function only uses union = T and dataframe = F
+{
+   nulls <- vapply(sers, is.null, NA)
+    sers <- sers[!nulls]
+    sers <- lapply(sers, as.ts)
+    nser <- length(sers)
+    tsser <- vapply(sers, function(x) length(tsp(x)) > 0L, NA)
+    tsps <- sapply(sers[tsser], tsp)
+    freq <- mean(tsps[3, ])
+    
+    
+    ##Removed checks already done by parent fxn for missing values and that input is time series (esp. b/c as.ts used later to ensure time series input)
+    
+    if (max(abs(tsps[3, ] - freq)) > ts.eps) 
+        stop("not all series have the same frequency")
+    
+    eph <- exp((0+2i) * (pi * apply(tsps, 2L, function(tsp) (tsp[1L] * 
+        tsp[3L])%%1)))
+    if (max(Mod(eph - mean(eph))) > ts.eps) 
+        stop("not all series have the same phase")
+    
+    
+        st <- max(tsps[1, ])
+        en <- min(tsps[2, ])
+        if (st > en) {
+            warning("non-intersecting series")
+            return(NULL)
+        }
+    
+    p <- c(st, en, freq)
+    n <- round(freq * (en - st) + 1)
+    if (any(!tsser)) {
+        
+        for (i in (1L:nser)[!tsser]) {
+            sers[[i]] <- ts(sers[[i]], start = st, end = en, 
+                frequency = freq)
+        }
+        
+        tsps <- sapply(sers, tsp)
+    }
+    nsers <- vapply(sers, NCOL, 1)
+    ##Removed if else for dataframe argument b/c it will be false
+    ns <- sum(nsers)
+    x <- matrix(, n, ns)
+    cs <- c(0, cumsum(nsers))
+    nm <- character(ns)
+      for (i in 1L:nser) if (nsers[i] > 1) {
+          cn <- colnames(sers[[i]]) %||% 1L:nsers[i]
+          nm[(1 + cs[i]):cs[i + 1]] <- paste(nmsers[i], cn, 
+              sep = ".")
+        }
+        else nm[cs[i + 1]] <- nmsers[i]
+      dimnames(x) <- list(NULL, nm)
+    
+    for (i in 1L:nser) {
+      
+            xx <- if (nsers[i] > 1) 
+                rbind(matrix(NA, round(freq * (tsps[1, i] - st)), 
+                  nsers[i]), sers[[i]], matrix(NA, round(freq * 
+                  (en - tsps[2, i])), nsers[i]))
+            else c(rep.int(NA, round(freq * (tsps[1, i] - st))), 
+                sers[[i]], rep.int(NA, round(freq * (en - tsps[2, 
+                  i])))) ##Removed else option b/c/ union is set to true in parent function
+    
+             x[, (1 + cs[i]):cs[i + 1]] <- xx ## Had accidentally removed this with the else option from earlier. Used AI to find why emy new function was returning all NAs while the original worked
+            }
+       
+    
+    
+    ts(x, start = st, frequency = freq) #removed as.df calls because parent function has dataframe set to false
+}
+
+#End cbind2 definition
+
+#Fast ccf mod
+    
+    Fastccf = function (x, y, lag.max = NULL, type = c("correlation", "covariance"), 
+    plot = TRUE, na.action = na.fail, ...) 
+    
+{
+    type <- match.arg(type)
+  ## Removed redundant if statement screening for time series input issues that parent function already addresses
+    
+    INPUTx = as.ts(x) #Created objects for input to avoid calling as.ts(x) and as.ts(y) multiple times. 
+    INPUTy = as.ts(y)
+    X <- cbind2(sers = list(INPUTx,INPUTy), nmsers = stats:::.makeNamesTs(INPUTx,INPUTy)) #modified function cbind2 called
+    #used AI to figure out why I could not call .makeNameTs. Needed to use triple colon
+    
+    
+    colnames(X) <- c(namex, namey) ##Deparse fxn replaced with namex and namey b/c deparse already used in parent to make these objects
+    acf.out <- acf(X, lag.max = lag.max, plot = FALSE, type = type, 
+        na.action = na.action)
+    lag <- c(rev(acf.out$lag[-1, 2, 1]), acf.out$lag[, 1, 2])
+    y <- c(rev(acf.out$acf[-1, 2, 1]), acf.out$acf[, 1, 2])
+    acf.out$acf <- array(y, dim = c(length(y), 1L, 1L))
+    acf.out$lag <- array(lag, dim = c(length(y), 1L, 1L))
+    acf.out$snames <- paste(acf.out$snames, collapse = " & ")
+    if (plot) {
+        plot(acf.out, ...)
+        return(invisible(acf.out))
+    }
+    else return(acf.out)
+}
+
+    #End Fastccf definition
+    
+    
+    
+    xrank <- rank(x)
+    yrank <- rank(y)
+    attributes(xrank) <- attributes(x)
+    attributes(yrank) <- attributes(y)
+    
+    tmp <- Fastccf(x, y, lag.max = lag.max, plot = FALSE) #Use Fastccf
+    lags <- tmp$lag[, 1, 1]
+    rP <- tmp$acf[, 1, 1]
+    rS <- Fastccf(xrank, yrank, lag.max = lag.max, plot = FALSE)$acf[, 
+        1, 1] #Use Fastccf again
+    
+    
+    phetax <- ARest(x, ...)
+    phetay <- ARest(y, ...)
+    lptx = length(phetax)
+    lpty = length(phetay) ##Created objects for length of phetax and phetay that subsequent code can call rather than calculating length each time
+    
+    if (lptx > 0) {
+        names(phetax) <- paste0(rep("phi_", lptx), 
+            c(1:lptx))
+        tmp <- stats::filter(x, phetax, sides = 1)
+        Zx <- x[(lptx + 1):nx] - tmp[lptx:(nx - 
+            1)]
+    }
+    else {
+        Zx <- x
+    }
+    Zx <- Zx - mean(Zx)
+    if (lpty > 0) {
+        names(phetay) <- paste0(rep("phi_", lpty), 
+            c(1:lpty))
+        tmp <- stats::filter(y, phetay, sides = 1)
+        Zy <- y[(lpty + 1):ny] - tmp[lpty:(ny - 
+            1)]
+    }
+    else {
+        Zy <- y
+    }
+    Zy <- Zy - mean(Zy)
+    if (bootparallel) {
+        CCFs <- parallel::parSapply(cl, 1:B, function(b) {
+            xboot <- arima.sim(list(order = c(lptx, 
+                0, 0), ar = phetax), n = nx, innov = sample(Zx, 
+                size = nx, replace = TRUE))
+            yboot <- arima.sim(list(order = c(lpty, 
+                0, 0), ar = phetay), n = ny, innov = sample(Zy, 
+                size = ny, replace = TRUE))
+            xrankboot <- rank(xboot)
+            yrankboot <- rank(yboot)
+            attributes(xboot) <- attributes(x) ##Simplified version assigning directly to attributes(x) or attributes(y)
+            attributes(yboot) <- attributes(y)
+            rPboot <- Fastccf(xboot, yboot, lag.max = lag.max, plot = FALSE)$acf[, 
+                1, 1]
+            rSboot <- Fastccf(xrankboot, yrankboot, lag.max = lag.max, 
+                plot = FALSE)$acf[, 1, 1]
+            
+            
+            cbind(rPboot, rSboot)
+            
+            
+        }, simplify = "array" #Tested removal of the array function. caused error
+        
+        )
+        
+        
+        if (clStop) {
+            parallel::stopCluster(cl)
+        }
+    }
+    else {
+        CCFs <- sapply(1:B, function(b) {
+            xboot <- arima.sim(list(order = c(lptx, 
+                0, 0), ar = phetax), n = nx, innov = sample(Zx, 
+                size = nx, replace = TRUE))
+            yboot <- arima.sim(list(order = c(lpty, 
+                0, 0), ar = phetay), n = ny, innov = sample(Zy, 
+                size = ny, replace = TRUE))
+            xrankboot <- rank(xboot)
+            yrankboot <- rank(yboot)
+            attributes(xboot)  <- attributes(x) ##Simplified by assigning directly to attributes(x) or attributes(y)
+            attributes(yboot)  <- attributes(y)
+            rPboot <- Fastccf(xboot, yboot, lag.max = lag.max, plot = FALSE)$acf[, 
+                1, 1]
+            rSboot <- Fastccf(xrankboot, yrankboot, lag.max = lag.max, 
+                plot = FALSE)$acf[, 1, 1]
+            
+            
+            cbind(rPboot, rSboot)
+            
+            
+        },simplify = "array"  #Tested removal of the array function. caused error
+        )
+    }
+    alpha <- 1 - level
+    crP <- apply(CCFs[, 1, ], 1, function(x) qnorm(1 - alpha/2, ##Tried to change to vapply but caused error
+        sd = sd(x)))
+    if (smooth) {
+        crP <- loess(crP ~ lags, span = 0.25)$fitted
+    }
+    crP <- rbind(-crP, crP)
+    crS <- apply(CCFs[, 2, ], 1, function(x) qnorm(1 - alpha/2, 
+        sd = sd(x)))
+    if (smooth) {
+        crS <- loess(crS ~ lags, span = 0.25)$fitted
+    }
+    crS <- rbind(-crS, crS)
+    
+    
+    RESULT <- data.frame(Lag = lags, r_P = rP, lower_P = crP[1, 
+        ], upper_P = crP[2, ], r_S = rS, lower_S = crS[1, ], 
+        upper_S = crS[2, ])
+    
+    
+    if (plt == "Pearson") {
+        TMP <- RESULT[, grepl("_P", names(RESULT))]
+    }
+    if (plt == "Spearman") {
+        TMP <- RESULT[, grepl("_S", names(RESULT))]
+    }
+    if (plt == "Pearson" || plt == "Spearman") {
+        matplot(lags, TMP, type = "n", xlab = "Lag", ylab = "CCF", 
+            main = paste0(plt, " correlation of ", namex, "(t + Lag)", 
+                " and ", namey, "(t)\n", "with ", level * 100, 
+                "% bootstrap confidence region"), las = 1)
+        grid(nx = 2, ny = NULL, lty = 1)
+        polygon(x = c(lags, rev(lags)), y = c(TMP[, 2], rev(TMP[, 
+            3])), col = adjustcolor("deepskyblue", alpha.f = 0.8), 
+            border = NA)
+        lines(lags, TMP[, 1], type = "h")
+        isoutside <- (TMP[, 1] < TMP[, 2]) | (TMP[, 3] < TMP[, 
+            1])
+        points(lags, TMP[, 1], pch = c(1, 16)[1 + isoutside])
+        return(invisible(RESULT))
+    }
+    else {
+        return(RESULT)
+    }
+}
+
+
+
+#Assess new function processing time, look for bottlenecks
+profvis::profvis(fast_functionv1(x, y)) 
+
+
+
+
+## 5 Runs: 3670,3390,3210,3250,3690
+
+
+mean(c(3670,3390,3210,3250, 3690)) # 3442, 
+median(c(3670,3390,3210,3250, 3690)) #3390
+
+4265-3442
+4265-3390
+
+
+##Unmodified function had an average/median of 4265 ms with the outlier omitted, so this modified function is about 823-875 ms faster. Would be even faster if I did not have to redefine the shortened functions Fastccf and cbind2 inside the main function
+
+
+```
 
 
 #General Requirements----
