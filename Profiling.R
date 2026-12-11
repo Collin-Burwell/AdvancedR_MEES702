@@ -21,7 +21,7 @@ boot_mean_slow <- function(x, n_boot = 2000) {
 
 system.time( {x = rnorm(10^9)})##compare fxn runtimes
 
-profvis(boot_mean_slow(oyster_heights, 3000), interval =  0.005)
+profvis::profvis(boot_mean_slow(oyster_heights, 3000), interval =  0.005)
 
 ##Dataframe step is longest. Try to optimize by removing data frame function
 
