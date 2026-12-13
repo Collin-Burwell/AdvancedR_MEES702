@@ -3,12 +3,28 @@ title: "Fast function report"
 author: "Collin Burwell"
 date: today
 format: html
+embed-resources: true
 ---
 
 Assigned function to optimize: ccf_boot()
 
+Check that my final version can be sourced. Create a heavy dataset to use to test improvements: 
 
-1: Load and test baseline function. Create a heavy dataset to use to test improvements. 
+```{r}
+source("C:/Users/jared/Desktop/RModelling/AdvancedR_MEES702/hw_speed/fast_function.R")
+
+set.seed(702)
+x = rnorm(1000)
+y = rnorm(1000)
+
+
+fast_functionv2(x,y)
+```
+
+
+
+
+Load and test baseline function. 
 
 ```{r}
 library(funtimes)
@@ -21,10 +37,12 @@ library(funtimes)
 
 set.seed(702)
 
-x <- rnorm(5000)
-y <- rnorm(5000)
+x <- rnorm(1000)
+y <- rnorm(1000)
 
 #Assess baseline function processing time, look for bottlenecks
+
+set.seed(702)
 profvis::profvis(ccf_boot(x, y)) 
 
 
@@ -42,7 +60,7 @@ median(c(4270, 4340, 4190, 4260)) #4270-4265 with and w/o 6200 datapoint
 
 ```
 
-2. Begin optimization (without paralelization for now)
+Begin optimization (without paralelization for now)
 
 Strategies:
 
@@ -759,9 +777,6 @@ mean(c(1780, 3060, 3050, 2770, 3410))
 mean(c(3670,3390,3210,3250, 3690)) # 3442, 
 median(c(3670,3390,3210,3250, 3690)) #3390
 
-4265-3442
-4265-3390
-
 
 ##Unmodified function had an average/median of 4265 ms with the outlier 
 #omitted, so this modified function is about 823-875 ms faster. Would be 
@@ -906,8 +921,8 @@ function (X, m1 = NULL, m2 = NULL, ar.order = 1)
 #Consolidated two if/else loops that shared criteria in cbind2, added parallelization to the CCFs step and to the ARest function with slight modifications to HVK to remove redundant if statements checking for input errors that are already screened for
 
 fast_functionv2 = function (x, y, lag.max = NULL, plot = c("Pearson", "Spearman", 
-    "none"), level = 0.95, B = 1000, smooth = FALSE, cl = 1L, seed = 702, 
-    ...) 
+    "none"), level = 0.95, B = 1000, smooth = FALSE, cl = 8L, seed = 702, 
+    ...) ##Set cl default to higher than 1L. 
   
   ##QA inputs, setup objects
 {
@@ -919,13 +934,47 @@ fast_functionv2 = function (x, y, lag.max = NULL, plot = c("Pearson", "Spearman"
     if (any(is.na(x)) || any(is.na(y))) {
         stop("data should not contain missing values.") 
     }
+    
+    if (!is.numeric(seed)) { #Added if statements to check that arguments are formatted correctly
+        stop("Argument seed should be a numeric value")
+    }
+    if (!is.numeric(B) | B<=1) {
+        stop("Argument B should be a numeric value greater than 1.")
+    }
+    if (!is.numeric(cl)) {
+        stop("Argument cl should be a numeric value.")
+     }
+    if (!is.logical(smooth)) {
+        stop("Argument smooth should be TRUE or FALSE")
+    }
+    if (!is.numeric(level)) {
+        stop("Argument level should be a numeric value.")
+    }
+    if (length(x)!=length(y)) {
+        stop("Ensure x and y inputs are equal length")
+    }
+   if (!is.null(lag.max)){
+       if(!is.numeric(lag.max) | lag.max<=0 ) {
+        stop("Argument lag.max should be a numeric value greater than zero or NULL.")
+    }
+   }
     nx <- length(x)
     ny <- length(y)
     B <- as.integer(B)
     if (B <= 0) {
         stop("number of bootstrap resamples B must be positive.")
     }
+    if (length(x) < 20 | length(y) <20) {
+        stop("Please input a longer time series. Inputs must be at least 20 values long. Small datasets cause unstable ar errors in arima.sim") #I found this error was common on data inputs smaller than 20 so added this check. 
+    }
+    if (length(x) < 50 | length(y) < 50) {
+        warning("Small datasets can cause unstable ar errors in arima.sim.") #Added warning message in case the error can still happen with inputs larger than 20 values long
+    }
     plt <- match.arg(plot)
+    
+    if(plt != "Pearson" & plt!="Spearman" & plt != "none"){
+      stop("Argument plot must either be empty or be Spearman, Pearson, or none.") #Added check to ensure plot input is valid
+    }
     bootparallel <- FALSE
     if (is.list(cl)) {
         bootparallel <- TRUE
@@ -944,11 +993,14 @@ fast_functionv2 = function (x, y, lag.max = NULL, plot = c("Pearson", "Spearman"
             #clStop <- TRUE
         }
     }
+    if (parallel::detectCores() < cl) {
+        stop("Decrease value of cl argument to accomodate number of free cores on your computer. The current value is:", cl) ##Add message to stop if number of requested cores is higher than available cores.
+    }
     
  # clStop = T
   #bootparallel = T
   #cores <- 8L
-  #Temporarily added to assess effect of paralelization
+  #Temporarily added to assess effect of parallelization
     
     
 #Modify .cbind.ts to cbind 2
@@ -1405,19 +1457,11 @@ Verify that functions produce same output:
 
 ```{r}
 
-set.seed(702)
-C = fast_functionv2(x,y)
-
-
-set.seed(702)
-B = fast_functionv1(x,y)
-
-
-all.equal(B, C) ## Version 2 provides same output as earlier version, but I had to modify version 1 with future to change the random number generation method to be the same as the method for the parallelized function. 
+ ## Version 2 provides same output as earlier version if I add code to switch random number generation strategy in version 1 to match the strategy used in parallelized functions.  
 
 #Without this modification, the numbers will be slightly different between parallelized and non-parallelized functions but the differences are small at ~ 0.02. 
 
-#I will prove that here, having commented out the future package functions I added to fast_functionv1. First, I will run with seeds set to show that they still produce the same output: 
+#I will prove that here, having commented out the future package functions I added to fast_functionv1. First, I will run with seeds set to show that the original and version 1 still produce the same output: 
 
 set.seed(702)
 A = ccf_boot(x,y)
@@ -1426,19 +1470,117 @@ set.seed(702)
 B = fast_functionv1(x,y)
 all.equal(A, B)
 
-#Now, I will run without setting seed
-set.seed(702)
-B = fast_functionv1(x,y)
-set.seed(702)
+#Now, I demonstrate that the outputs are comparable even with some variation due to differences between sequential and parallelized number generation.
+
 C = fast_functionv2(x,y)
 
-all.equal(A,B)
-all.equal(B,C)
+all.equal(C,B)
 all.equal(A,C)
 
-##While the parallelization causes larger variance compared to sequential output, outputs remain largely similar indicating that the modified functions still perform the same tasks as the original. When the functions are set to run in sequence rather than in parallel, output is the same
+B = fast_functionv1(x,y)
+all.equal(A,B)#Compare to differences between A and B without setting seed
+
+
+#Further proof: setting version 2 to run in sequence causes identical output to the original:
+
+set.seed(702)
+C = fast_functionv2(x, y, cl = 1L)
+all.equal(A,C)
+
+##While the parallelization causes larger variance compared to sequential output, outputs remain largely similar and produce identical graphs, indicating that the modified functions still perform the same tasks as the original. When the functions are set to run in sequence rather than in parallel, output is the same
 
 ```
+Edge case testing
+
+```{r}
+
+
+
+#Test at least three edge cases (e.g., NA values, very short time series/datasets, invalid argument types) and demonstrate that your function handles errors/warnings cleanly without introducing new ones (using defensive checks or tryCatch()).
+
+#Test small data series
+
+x = rnorm(10)
+y = rnorm(10)
+
+tryCatch(fast_functionv2(x,y), error = function(e) message(e$message))
+
+
+#Test NA values 
+
+x = c(rnorm(10),NA)
+y = c(rnorm(10),NA)
+
+tryCatch(fast_functionv2(x,y), error = function(e) message(e$message))
+
+#Test uneven inputs
+
+x=rnorm(12)
+y = rnorm(12)
+
+tryCatch(fast_functionv2(x,y), error = function(e) message(e$message)) #also added warning for inputs under 50 values long that small datasets may cause errors with arima.sim in the function.
+
+
+#test invalid arguments
+
+tryCatch(fast_functionv2(x,y, B = NA), error = function(e) message(e$message))
+
+tryCatch(fast_functionv2(x,y, B = 1), error = function(e) message(e$message))
+
+tryCatch(fast_functionv2(x,y, cl = 9), error = function(e) message(e$message))
+
+tryCatch(fast_functionv2(x,y, plot = "rabid brook trout"), error = function(e) message(e$message))
+
+tryCatch(fast_functionv2(x,y, seed = "one"), error = function(e) message(e$message))
+
+tryCatch(fast_functionv2(x,y, level = "nine"), error = function(e) message(e$message))
+
+tryCatch(fast_functionv2(x,y, lag.max = NA), error = function(e) message(e$message))
+
+tryCatch(fast_functionv2(x,y, lag.max = 0), error = function(e) message(e$message))
+
+tryCatch(fast_functionv2(x,y, lag.max = "one"), error = function(e) message(e$message))
+
+
+```
+Speed benchmarking:
+
+```{r}
+set.seed(702)
+x = rnorm(10000)
+y = rnorm(10000)
+set.seed(702)
+
+bench::mark(original = ccf_boot(x,y), fast_functionv1(x,y), fastV2 = fast_functionv2(x,y), check = FALSE) 
+
+
+#Set check to false b/c results will vary slightly from parallelization. 
+
+##With the default of cores set to 8, the fast_function v2 is much faster than both version 1 and the original, 
+
+##I will test smaller inputs to see if there is a point where the parallelization no longer helps. I originally tried using an input of 11. However when rendering it kept coming up with errors even though previously when testing edge cases I was able to run inputs that small. It appears that with such a small sample there is an increased risk of this particular error. I updated my fast function with a warning message to document this. 
+
+set.seed(702)
+x = rnorm(20)
+y = rnorm(20)
+
+
+bench::mark(original = ccf_boot(x,y), fast_functionv1(x,y), fastV2 = fast_functionv2(x,y), check = FALSE) 
+
+
+#With small dataset size, the fast function version 1 is slightly faster than the original but version 2 is no longer faster than version 1 and can be slower than the original. 
+
+#I continued testing up to 1000 at increments of 100 for sample size. All functions were close initially and v1 was usually the fastest up until a time series length of around 400. From then on v2 was the fastest. 
+set.seed(702)
+x = rnorm(1000)
+y = rnorm(1000)
+
+bench::mark(original = ccf_boot(x,y), fast_functionv1(x,y), fastV2 = fast_functionv2(x,y), check = FALSE) 
+
+## Version 2 is much faster with large datasets but only faster than version 1 after input data reaches about 400 or more numbers in length. Version 1 seemed to be slightly faster than the original even at the minimum sample size. By adjusting the cl argument to reduce the number of cores, it may still be possible to reduce overhead and get version 2 to run faster than version 1 even at some of the lower sample sizes. The default number of cores I had used for this testing was 8. 
+```
+
+
 AI Usage:
 
 I used AI to: 
@@ -1455,49 +1597,20 @@ I used AI to:
 
 --After trying to run the code and getting errors, I asked AI about whether I had set up arguments correctly for the future functions. (I got an error saying 1:B was not an integer). I had added an argument for number of cores to the wrong function. I needed to get rid of cl as an input to future_sapply and instead use the workers argument in the plan function. I had also forgotten to remove parallel::stopCluster. Additionally, I needed to add future.seed = TRUE, but I was able to figure that out on my own because there was an informative warning message. 
 
---I also decided to add parallelization to the ARest/HVK functions. I was able to decide on where to place the parallelization my own. I also added future_lapply to ARest and made if/else statements/defined arguments to tell the function when to run in parallel. However, I had trouble getting output to be the right format, so I used AI figure out how to format the objects that lapply was used on. I had to move code to reformat the output from outside of lapply function where I had originally put it. Additionally, there was a null values error because I used <- to try to assign list values instead of an =, and there was a bracket I had lost track of that also caused errors. 
+--I also decided to add parallelization to the ARest/HVK functions. I decided on my own to place the parallelization in the ARest function only and also to place it where it called the HVK function to maximize performance. I also added future_lapply to ARest and made if/else statements/defined arguments to tell the function when to run in parallel. However, I had trouble getting output to be the right format, so I used AI figure out how to format PHETA_i and ics. Some of the problem was code placement. I had to move code to reformat the output from outside of lapply function where I had originally put it. Additionally, there was a null values error because I used <- to try to assign list values instead of =.
+
+--There was a code section that I had lost track of a bracket. I added one back in where I thought it should have gone but there were still errors so I used AI to find where the missing bracket was.
+
+
+```{r}
+sessionInfo()
+```
 
 
 
 
 
-#General Requirements----
 
 
 
 
-# Reproducibility: All code must run cleanly in a fresh R session using relative paths (no setwd()). Include sessionInfo() at the end of your report.
-
-
-
-# Deliverables----
-
-#fast_function.R: A standalone, sourceable R script containing only your optimized function(s), with a standard comment header (your name, target function, and brief description of arguments/output) and clear inline comments explaining your key optimizations. Do not include extra executable test code or install.packages() calls outside the function definition.
-
-
-#hw_report.qmd and rendered hw_report.html (or .pdf): A Quarto report documenting your profiling, optimization strategy, equivalence/edge-case tests, and benchmarks.
-
-
-#Submission----
-#Push all work to a dedicated folder (hw_speed/) in your GitHub repository and submit the repository URL (plus your rendered HTML or PDF report, if not on GitHub) on Moodle. If your repository is private, add the instructor (vlyubchich) as a collaborator.
-
-
-
-
-#Grading Rubric (100%)
-
-#10% — GitHub Workflow & Incremental Commits: Your repository's homework folder shows at least 4 meaningful, incremental commits pushed to GitHub documenting your workflow progression (e.g., baseline setup and profiling, single-core optimization, parallelization/refinement, edge-case testing and final report). Submissions uploaded as a single "final" commit will receive 0% for this criterion.
-
-# 15% — Baseline Profiling & Bottleneck Diagnosis (profvis): Profile the original function on a heavy example using profvis. Include a screenshot or summary table of the flame graph/memory profile and explain which specific lines or operations cause the primary CPU or memory allocation bottlenecks.
-
-#15% — Equivalence & Defensive Edge-Case Testing:
-  
-#Run both the original and optimized versions on an example dataset with a fixed seed (where applicable) to verify matching outputs (all.equal() or matching bootstrap distributions/CIs).
-
-
-#Test at least three edge cases (e.g., NA values, very short time series/datasets, invalid argument types) and demonstrate that your function handles errors/warnings cleanly without introducing new ones (using defensive checks or tryCatch()).
-
-
-#20% — Benchmarking Speed & Memory (bench::mark()): Compare the original CRAN function, an intermediate single-core optimized version (e.g., pre-allocation/vectorization), and your final version (e.g., further vectorization or parallelization via parallel, foreach/doParallel/doRNG, or future/furrr) on a heavy example. Report median runtime, itr/sec, and mem_alloc from bench::mark(). Briefly discuss any trade-offs (e.g., when parallel overhead outweighs speedup on small inputs).
-
-#40% — Verified Performance Gains & Code Quality: When the instructor sources your R/fast_function.R and runs your benchmark, your code achieves reproducible speed/memory gains with no new errors or warnings, and features clean, readable code with helpful comments.
